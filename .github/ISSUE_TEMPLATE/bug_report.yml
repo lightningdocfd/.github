@@ -14,3 +14,10 @@ body:
       label: Steps to reproduce, expected result, actual result
     validations:
       required: true
+  - type: checkboxes
+    id: guide
+    attributes:
+      label: Before you submit
+      options:
+        - label: I followed the [contributing guide](https://github.com/lightningdocfd/.github/blob/main/CONTRIBUTING.md) and included everything it asks for.
+          required: true

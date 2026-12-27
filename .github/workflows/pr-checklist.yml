@@ -1,0 +1,119 @@
+name: PR checklist
+
+# Form: the pull request description is filled in and its box is ticked.
+# Files: no source file grows past 750 lines (500 is the target), and a "docs:" title changes only docs.
+# Other repositories run this through workflow_call. Nothing from the pull request is executed.
+on:
+  workflow_call:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions: {}
+
+jobs:
+  form:
+    name: Form
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the pull request form
+        shell: python
+        run: |
+          import json, os, re, sys
+
+          DOCS_FIELDS = ["What changed and why"]
+          SUITE = "Full test suite and linter"  # the one testing line that can't be n/a
+          NEEDS_COMMAND = ["New test on the old code", "New test on the new code", SUITE]
+          FIELDS = DOCS_FIELDS + NEEDS_COMMAND + [
+              "Effect on existing users",
+              "Bad input",
+              "Deliberate break",
+              "Forced failures",
+              "How I tried to break it",
+              "Not tested",
+              "AI tools used",
+          ]
+          BOX = r"^\s*[-*] \[{}\] I followed the \[?contributing guide\b"
+          PLACEHOLDER = r"[\W_]*(n/?a|tbd|todo|yes|done|ok|pass(ed)?)?[\W_]*"
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              pr = json.load(event)["pull_request"]
+          if pr["draft"] or pr["user"]["login"] == "dependabot[bot]":
+              print("Not checked: this is a draft or a Dependabot update.")
+              sys.exit(0)
+
+          # Drop HTML comments, but keep any that are part of pasted output in a code block.
+          body = re.sub(r"(```.*?```)|<!--.*?(?:-->|\Z)", lambda m: m[1] or "", pr["body"] or "", flags=re.S)
+          end = "|".join(rf"^\*\*{f}:\*\*" for f in FIELDS) + r"|^### (?:Should|Review)|" + BOX.format("[ xX]") + r"|\Z"
+          docs_only = re.match(r"docs(\(.+\))?!?:", pr["title"])
+
+          problems = []
+          for field in DOCS_FIELDS if docs_only else FIELDS:
+              found = re.search(rf"^\*\*{field}:\*\*(.*?)(?={end})", body, re.M | re.S)
+              answer = found[1].strip() if found else ""
+              if re.fullmatch(PLACEHOLDER, answer, re.I):
+                  problems.append(f"'{field}' is empty or needs a little more detail.")
+              elif field in NEEDS_COMMAND and "`" not in answer and (field == SUITE or not re.match(r"n/?a\b", answer, re.I)):
+                  problems.append(f"'{field}' needs the command you ran, in backticks.")
+          if not re.search(BOX.format("[xX]"), body, re.M):
+              problems.append("The contributing guide box is not ticked.")
+
+          for problem in problems:
+              print(f"::error title=Pull request form::{problem}")
+          if problems:
+              sys.exit("Edit the pull request description and this check runs again.")
+          print("The form is complete.")
+
+  files:
+    name: Files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check file length and docs-only titles
+        shell: python
+        run: |
+          import json, os, re, subprocess, sys
+
+          TARGET, LIMIT = 500, 750
+          SOURCE = (".swift", ".rs", ".go", ".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".zsh")
+          DOCS = (".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", "license", ".bestpractices.json")
+
+          def git(*args):
+              return subprocess.run(["git", *args], check=True, capture_output=True).stdout
+
+          def lines(commit, path):
+              return git("show", f"{commit}:{path}").count(b"\n")
+
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              title = json.load(event)["pull_request"]["title"]
+          # HEAD is the pull request merged into its base, so HEAD^1 is the base.
+          # -z prints a status, then its path. A rename prints both paths, so a moved file keeps its old length.
+          parts = iter(os.fsdecode(git("diff", "--name-status", "-M", "-z", "HEAD^1", "HEAD")).split("\0")[:-1])
+          changed, problems = [], []
+          for status in parts:
+              old = new = next(parts)
+              if status[0] in "RC":
+                  new = next(parts)
+              changed += {old, new}
+              if status == "D" or not new.endswith(SOURCE):
+                  continue
+              before = 0 if status == "A" else lines("HEAD^1", old)
+              after = lines("HEAD", new)
+              if after > LIMIT and after > before:
+                  problems.append(f"{ascii(new)} went from {before} to {after} lines. The limit is {LIMIT}.")
+              elif after > TARGET and after > before:
+                  print(f"::warning title=Files::{ascii(new)} went from {before} to {after} lines. The target is {TARGET}.")
+          if re.match(r"docs(\(.+\))?!?:", title):
+              problems += [f"The title says docs, but {ascii(path)} is not a docs file." for path in changed if not path.lower().endswith(DOCS)]
+
+          for problem in problems:
+              print(f"::error title=Files::{problem}")
+          if problems:
+              sys.exit(1)
+          print(f"{len(changed)} changed files checked.")
