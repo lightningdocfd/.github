@@ -8,3 +8,10 @@ body:
       label: What are you trying to do, and what would help?
     validations:
       required: true
+  - type: checkboxes
+    id: guide
+    attributes:
+      label: Before you submit
+      options:
+        - label: I followed the [contributing guide](https://github.com/lightningdocfd/.github/blob/main/CONTRIBUTING.md) and included everything it asks for.
+          required: true
