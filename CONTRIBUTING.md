@@ -40,11 +40,12 @@ Commit your work first. In a fork, replace `origin` with the remote for the orig
 
 ```bash
 git fetch origin
-git worktree add --detach ../before "$(git merge-base origin/main HEAD)"
-git -C ../before checkout "$(git rev-parse HEAD)" -- path/to/new_test_file
-(cd ../before && your-test-command)    # should fail
+before="$(mktemp -d)"    # a new folder, so nothing of yours is overwritten
+git worktree add --detach "$before" "$(git merge-base origin/main HEAD)"
+git -C "$before" checkout "$(git rev-parse HEAD)" -- path/to/new_test_file
+(cd "$before" && your-test-command)    # should fail
 your-test-command                      # should pass
-git worktree remove --force ../before
+git worktree remove --force "$before"
 ```
 
 If the test is in the same file as the code, undo the fix by hand, run the test, then put the fix back.
@@ -83,7 +84,7 @@ Each finding comes with steps to reproduce it. The author replies with a fix and
 - Update the docs when behavior changes.
 - AI tools are welcome. Tell us which ones you used, read through the code yourself, and run the tests yourself.
 
-The form groups your results into what should fail and what should pass, so a reviewer can follow them quickly. Give the command and the line of output that matters. A check confirms that the form is filled in and its box is ticked before a pull request can merge. Drafts aren't checked, so open one any time you want early feedback or help with a test.
+The form groups your results into what should fail and what should pass, so a reviewer can follow them quickly. Give the command and the line of output that matters. A check confirms that the form is filled in and its box is ticked; please get it passing before the pull request merges. Drafts skip the form check, so open one any time you want early feedback or help with a test.
 
 <details>
 <summary>Example of a filled-in form</summary>

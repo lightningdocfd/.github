@@ -3,6 +3,7 @@ name: PR checklist
 # Form: the pull request description is filled in and its box is ticked.
 # Files: no source file grows past 750 lines (500 is the target), and a "docs:" title changes only docs.
 # Other repositories run this through workflow_call. Nothing from the pull request is executed.
+# Callers run on pull_request with the types listed below, or edits and ready drafts go unchecked.
 on:
   workflow_call:
   pull_request:
@@ -33,7 +34,7 @@ jobs:
               "Not tested",
               "AI tools used",
           ]
-          BOX = r"^\s*[-*] \[{}\] I followed the \[?contributing guide\b"
+          BOX = r"^[ \t]*[-*] \[{}\] I followed the \[?contributing guide\b"
           PLACEHOLDER = r"[\W_]*(n/?a|tbd|todo|yes|done|ok|pass(ed)?)?[\W_]*"
 
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
@@ -42,8 +43,14 @@ jobs:
               print("Not checked: this is a draft or a Dependabot update.")
               sys.exit(0)
 
-          # Drop HTML comments, but keep any that are part of pasted output in a code block.
-          body = re.sub(r"(```.*?```)|<!--.*?(?:-->|\Z)", lambda m: m[1] or "", pr["body"] or "", flags=re.S)
+          # Drop HTML comments outside code. Fenced lines get a NUL prefix so they can't pass as a label or a box.
+          # Only closed fences count, and one that is indented, listed or quoted ends at unindented text.
+          CODE = (r"(?P<fence>^(?:(?P<f>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n[^\n]*)*?\n {0,3}(?P=f)"
+                  r"|(?=[ \t>]|[-*+] |\d+[.)] )[ \t]*(?:(?:>|[-*+](?= )|\d+[.)](?= ))[ \t]*)*"
+                  r"(?P<g>`{3,}(?=[^`\n]*$)|~{3,})[^\n]*(?:\n(?:[ \t>][^\n]*)?)*?\n[ \t>]*(?P=g))[`~]*[ \t]*$)"
+                  r"|(?P<span>(?<!`)(?P<t>`+)(?!`)[^\n]*?(?<!`)(?P=t)(?!`))|<!--.*?(?:-->|\Z)")
+          text = (pr["body"] or "").replace("\r\n", "\n").replace("\0", "")
+          body = re.sub(CODE, lambda m: m["fence"].replace("\n", "\n\0") if m["fence"] else m["span"] or "", text, flags=re.M | re.S)
           end = "|".join(rf"^\*\*{f}:\*\*" for f in FIELDS) + r"|^### (?:Should|Review)|" + BOX.format("[ xX]") + r"|\Z"
           docs_only = re.match(r"docs(\(.+\))?!?:", pr["title"])
 
@@ -82,13 +89,21 @@ jobs:
 
           TARGET, LIMIT = 500, 750
           SOURCE = (".swift", ".rs", ".go", ".py", ".js", ".jsx", ".ts", ".tsx", ".sh", ".zsh")
-          DOCS = (".md", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".svg", "license", ".bestpractices.json")
+          DOCS = (".md", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".bestpractices.json")
+          DOC_NAMES = ("license", "license.txt")  # other .txt files can be dependencies or build settings
 
           def git(*args):
               return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
           def lines(commit, path):
-              return git("show", f"{commit}:{path}").count(b"\n")
+              if git("--literal-pathspecs", "ls-tree", commit, "--", path).startswith(b"160000"):  # a submodule has no lines
+                  return 0
+              data = git("show", f"{commit}:{path}")
+              return data.count(b"\n") + (data[-1:] not in (b"", b"\n"))
+
+          def is_docs(path):
+              path = path.lower()
+              return path.endswith(DOCS) or path.rsplit("/", 1)[-1] in DOC_NAMES
 
           with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
               title = json.load(event)["pull_request"]["title"]
@@ -110,7 +125,7 @@ jobs:
               elif after > TARGET and after > before:
                   print(f"::warning title=Files::{ascii(new)} went from {before} to {after} lines. The target is {TARGET}.")
           if re.match(r"docs(\(.+\))?!?:", title):
-              problems += [f"The title says docs, but {ascii(path)} is not a docs file." for path in changed if not path.lower().endswith(DOCS)]
+              problems += [f"The title says docs, but {ascii(path)} is not a docs file." for path in changed if not is_docs(path)]
 
           for problem in problems:
               print(f"::error title=Files::{problem}")
